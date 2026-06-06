@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Konverter PDF ke Gambar</title>
+  <meta name="description" content="Ubah PDF jadi gambar PNG, JPG, atau WebP langsung di browser.">
+</head>
+<body style="margin:0;background:#f9fafb;">
+
+<div id="p2i-app" style="box-sizing: border-box; color: #374151; font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.5; margin: 20px auto; max-width: 100%; padding: 0px 15px; position: relative; width: 100%;">
+    <!-- Google Fonts untuk Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <!-- DEPENDENSI: PDF.js (render), JSZip (zip), FileSaver (simpan) -->
+    <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@2.16.105/build/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+
+    <!-- Animasi loading + state :hover (tidak bisa inline) -->
+    <style>
+        @keyframes p2iSpin { to { transform: rotate(360deg); } }
+        @keyframes p2iPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+        #p2i-app .p2i-fmt-btn:hover:not(.p2i-fmt-active) { background: #ecfdf5 !important; }
+        #p2i-app .p2i-fmt-btn.p2i-fmt-active:hover { background: #047857 !important; }
+        #p2i-app .p2i-mini-btn:hover { background: #ecfdf5 !important; }
+        #p2i-app .p2i-thumb-dl:hover { background: #047857 !important; }
+        #p2i-app .p2i-rot-btn:hover { background: #ecfdf5 !important; }
+        #p2i-app .p2i-primary:hover:not(:disabled) { background: #047857 !important; }
+        #p2i-app .p2i-danger:hover:not(:disabled) { background: #c82333 !important; }
+        #p2i-app #p2i-drop:hover { background: #d1fae5 !important; }
+        #p2i-app #p2i-drop.p2i-dragover { background: #d1fae5 !important; border-color: #059669 !important; }
+
+        /* Efek tap/klik (terutama mobile) biar user tau tombol kepencet */
+        #p2i-app button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+        #p2i-app button:active:not(:disabled) { transform: scale(0.93); }
+
+        /* Spinner kecil untuk tombol unduh per item */
+        .p2i-thumb-spin { display: inline-block; width: 13px; height: 13px; border: 2px solid rgba(255,255,255,0.45); border-top-color: #fff; border-radius: 50%; animation: p2iSpin 0.7s linear infinite; }
+
+        /* Rotasi thumbnail yang lembut */
+        #p2i-app .p2i-canvas { transform-origin: center center; transition: transform 0.45s cubic-bezier(0.34, 1.2, 0.4, 1); will-change: transform; }
+
+        /* Responsif untuk layar kecil (HP) */
+        @media (max-width: 480px) {
+            #p2i-app { padding: 0 10px !important; }
+            #p2i-app #p2i-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)) !important; gap: 10px !important; }
+            #p2i-app .p2i-action-btn { flex: 1 1 100% !important; }
+        }
+    </style>
+
+    <!-- Toast Notification -->
+    <div id="p2i-toast" style="background-color: #065f46; border-radius: 8px; bottom: 30px; box-shadow: rgba(0, 0, 0, 0.2) 0px 4px 12px; color: white; font-size: 14px; left: 50%; min-width: 200px; opacity: 0; padding: 12px; position: fixed; text-align: center; transform: translateX(-50%); transition: opacity 0.3s, visibility 0.3s; visibility: hidden; z-index: 9999;">
+        Berhasil!
+    </div>
+
+    <!-- Header -->
+    <div style="margin-bottom: 25px; text-align: center;">
+        <h1 style="color: #065f46; font-size: clamp(24px, 5vw, 30px); font-weight: 700; margin-bottom: 8px;">Konverter PDF ke Gambar</h1>
+        <p style="color: #059669; font-size: clamp(14px, 3vw, 16px); margin: 0px;">Ubah PDF jadi gambar PNG, JPG, atau WebP. Pilih halaman, atur kualitas &amp; resolusi, lalu unduh per halaman atau sekaligus (ZIP).</p>
+    </div>
+
+    <!-- Input Zone (Drop Area) -->
+    <div id="p2i-drop" onclick="document.getElementById('p2i-input').click()" ondragover="p2iDragOver(event)" ondragleave="p2iDragLeave(event)" ondrop="p2iDrop(event)" style="align-items: center; background: #ecfdf5; border-radius: 16px; border: 2px dashed #6ee7b7; cursor: pointer; display: flex; flex-direction: column; justify-content: center; min-height: 140px; padding: clamp(30px, 6vw, 50px); text-align: center; transition: 0.3s ease-in-out;">
+        <p style="color: #047857; font-size: clamp(15px, 3vw, 17px); font-weight: 600; margin: 0;">Seret &amp; jatuhkan file PDF di sini, atau klik untuk memilih</p>
+    </div>
+    <input type="file" id="p2i-input" accept="application/pdf" onchange="handleP2iFile(this.files[0])" style="display: none;">
+
+    <!-- Indikator Loading -->
+    <div id="p2i-loading" style="display: none; align-items: center; justify-content: center; gap: 12px; margin-top: 18px; background: #ffffff; border: 1px solid #d1fae5; border-radius: 10px; padding: 14px;">
+        <span style="display: inline-block; width: 22px; height: 22px; border: 3px solid #d1fae5; border-top-color: #059669; border-radius: 50%; animation: p2iSpin 0.8s linear infinite;"></span>
+        <span id="p2i-loading-text" style="color: #065f46; font-size: 14px; font-weight: 600; animation: p2iPulse 1.5s ease-in-out infinite;">Memproses...</span>
+    </div>
+
+    <!-- WORK AREA (muncul setelah PDF dimuat) -->
+    <div id="p2i-work" style="display: none; margin-top: 25px;">
+
+        <!-- Panel Pengaturan -->
+        <div style="background: #f0fdf4; border: 1px solid #a7f3d0; border-radius: 12px; box-shadow: rgba(0,0,0,0.05) 0px 2px 5px; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 18px; padding: 18px;">
+            <!-- Format -->
+            <div>
+                <label style="color: #065f46; display: block; font-size: 14px; font-weight: 700; margin-bottom: 8px;">Format Output</label>
+                <div style="display: flex; gap: 8px;">
+                    <button type="button" class="p2i-fmt-btn p2i-fmt-active" data-fmt="png" onclick="setP2iFormat('png', this)" style="background: #059669; border: 1px solid #059669; border-radius: 8px; color: #fff; cursor: pointer; flex: 1; font-family: inherit; font-size: 14px; font-weight: 600; padding: 9px 0; transition: background 0.2s, transform 0.12s;">PNG</button>
+                    <button type="button" class="p2i-fmt-btn" data-fmt="jpeg" onclick="setP2iFormat('jpeg', this)" style="background: #fff; border: 1px solid #a7f3d0; border-radius: 8px; color: #047857; cursor: pointer; flex: 1; font-family: inherit; font-size: 14px; font-weight: 600; padding: 9px 0; transition: background 0.2s, transform 0.12s;">JPG</button>
+                    <button type="button" class="p2i-fmt-btn" data-fmt="webp" onclick="setP2iFormat('webp', this)" style="background: #fff; border: 1px solid #a7f3d0; border-radius: 8px; color: #047857; cursor: pointer; flex: 1; font-family: inherit; font-size: 14px; font-weight: 600; padding: 9px 0; transition: background 0.2s, transform 0.12s;">WebP</button>
+                </div>
+                <div id="p2i-fmt-hint" style="color: #10b981; font-size: 12px; font-weight: 500; margin-top: 6px;">PNG: tajam &amp; transparan, ukuran lebih besar.</div>
+            </div>
+            <!-- Kualitas -->
+            <div>
+                <label style="color: #065f46; display: block; font-size: 14px; font-weight: 700; margin-bottom: 8px;">Kualitas <span id="p2i-quality-val" style="background: #d1fae5; border-radius: 6px; color: #047857; float: right; font-size: 13px; padding: 1px 8px;">90%</span></label>
+                <input type="range" id="p2i-quality" min="10" max="100" step="5" value="90" oninput="updateP2iQuality()" disabled style="accent-color: #059669; cursor: pointer; opacity: 0.4; width: 100%;">
+                <div id="p2i-quality-hint" style="color: #10b981; font-size: 12px; font-weight: 500; margin-top: 6px;">Tidak berlaku untuk PNG (selalu kualitas penuh).</div>
+            </div>
+            <!-- Resolusi -->
+            <div>
+                <label style="color: #065f46; display: block; font-size: 14px; font-weight: 700; margin-bottom: 8px;">Resolusi <span id="p2i-scale-val" style="background: #d1fae5; border-radius: 6px; color: #047857; float: right; font-size: 13px; padding: 1px 8px;">2.0x</span></label>
+                <input type="range" id="p2i-scale" min="1" max="4" step="0.5" value="2" oninput="updateP2iScale()" style="accent-color: #059669; cursor: pointer; width: 100%;">
+                <div style="color: #10b981; font-size: 12px; font-weight: 500; margin-top: 6px;">1x cepat &amp; kecil, 4x sangat tajam (untuk cetak).</div>
+            </div>
+        </div>
+
+        <!-- Toolbar Pilih Halaman -->
+        <div style="align-items: center; background: #d1fae5; border: 1px solid #a7f3d0; border-radius: 10px; display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; margin-top: 18px; padding: 10px 14px;">
+            <span id="p2i-sel-count" style="color: #065f46; font-size: 14px; font-weight: 700;">0 / 0 halaman dipilih</span>
+            <div style="display: flex; gap: 8px;">
+                <button type="button" class="p2i-mini-btn" onclick="setP2iAllSelected(true)" style="background: #fff; border: 1px solid #6ee7b7; border-radius: 8px; color: #047857; cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 700; padding: 6px 12px;">Pilih Semua</button>
+                <button type="button" class="p2i-mini-btn" onclick="setP2iAllSelected(false)" style="background: #fff; border: 1px solid #6ee7b7; border-radius: 8px; color: #047857; cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 700; padding: 6px 12px;">Kosongkan</button>
+            </div>
+        </div>
+
+        <!-- Grid Thumbnail -->
+        <div id="p2i-grid" style="display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); margin-top: 18px;"></div>
+
+        <!-- Progress Bar -->
+        <div id="p2i-progress" style="display: none; margin-top: 20px;">
+            <div style="background: #d1fae5; border: 1px solid #a7f3d0; border-radius: 999px; height: 14px; overflow: hidden; width: 100%;">
+                <div id="p2i-progress-bar" style="background: linear-gradient(90deg, #10b981, #059669); border-radius: 999px; height: 100%; transition: width 0.2s ease; width: 0%;"></div>
+            </div>
+            <div id="p2i-progress-text" style="color: #047857; font-size: 14px; font-weight: 600; margin-top: 8px;">Memproses...</div>
+        </div>
+
+        <!-- Tombol Aksi -->
+        <div style="display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 25px;">
+            <button type="button" id="p2i-download" class="p2i-primary p2i-action-btn" onclick="downloadP2iSelected()" style="background: #059669; border: none; border-radius: 8px; color: #fff; cursor: pointer; font-family: inherit; font-size: 15px; font-weight: 600; padding: 11px 22px; transition: background 0.2s, transform 0.12s;">Unduh Terpilih</button>
+            <button type="button" class="p2i-danger p2i-action-btn" onclick="location.reload()" style="background: #dc3545; border: none; border-radius: 8px; color: #fff; cursor: pointer; font-family: inherit; font-size: 15px; font-weight: 600; padding: 11px 22px; transition: background 0.2s, transform 0.12s;">Konversi Lagi</button>
+        </div>
+    </div>
+
+    <!-- INSTRUCTIONS SECTION -->
+    <div style="background: #ffffff; border-radius: 12px; border: 1px solid #e5e7eb; margin-top: 30px; padding: 20px;">
+        <h4 style="color: #065f46; font-size: 15px; font-weight: 700; margin-top: 0; margin-bottom: 12px; border-bottom: 2px solid #ecfdf5; padding-bottom: 8px;">Cara Penggunaan:</h4>
+        <ul style="color: #4b5563; font-size: 13px; margin: 0; padding-left: 20px; line-height: 1.6;">
+            <li>Klik atau seret file <b>PDF</b> ke kotak di atas.</li>
+            <li>Semua halaman tampil sebagai <b>thumbnail</b> — centang halaman yang ingin dikonversi (atau "Pilih Semua").</li>
+            <li>Atur <b>Format</b> (PNG/JPG/WebP), <b>Kualitas</b>, dan <b>Resolusi</b> sesuai kebutuhan.</li>
+            <li>Klik ikon <b>putar</b> pada thumbnail untuk memutar halaman 90° (hasil unduhan ikut terputar).</li>
+            <li>Klik tombol <b>Unduh</b> pada thumbnail untuk menyimpan <b>satu halaman</b> saja.</li>
+            <li>Klik <b>Unduh Terpilih</b> untuk menyimpan semua halaman (1 gambar, atau ZIP jika lebih dari satu).</li>
+            <li>Gunakan tombol <b>Konversi Lagi</b> untuk memproses PDF lainnya.</li>
+        </ul>
+    </div>
+
+    <!-- ADSENSE (pengganti Tools Lainnya) -->
+    <div style="margin-top: 20px; text-align: center;">
+        <ins class="adsbygoogle" style="display:block; text-align:center;" data-ad-layout="in-article" data-ad-format="fluid" data-ad-client="ca-pub-8899747271545681" data-ad-slot="5011748632"></ins>
+        <script>(adsbygoogle = window.adsbygoogle || []).push({});</script>
+    </div>
+
+    <!-- FOOTER -->
+    <div style="margin-top: 25px; text-align: center; border-top: 1px solid #e5e7eb; padding-top: 15px;">
+        <p style="color: #6b7280; font-size: 11px; margin: 0;">* Semua proses berjalan di perangkat Anda (di dalam browser). File PDF tidak diunggah ke server mana pun, jadi tetap privat &amp; aman.</p>
+    </div>
+
+    <!-- ADSENSE SPACES -->
+    <div style="margin-top: 40px;">
+        <div style="margin-bottom: 25px; text-align: center;">
+            <ins class="adsbygoogle" style="display:block; text-align:center;" data-ad-layout="in-article" data-ad-format="fluid" data-ad-client="ca-pub-8899747271545681" data-ad-slot="5011748632"></ins>
+            <script>(adsbygoogle = window.adsbygoogle || []).push({});</script>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Konfigurasi worker PDF.js
+    if (window.pdfjsLib) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@2.16.105/build/pdf.worker.min.js";
+    }
+
+    // --- State global ---
+    let p2iFile = null;
+    let p2iDoc = null;
+    let p2iNumPages = 0;
+    let p2iSelected = [];          // p2iSelected[i] = true/false untuk halaman (i+1)
+    let p2iRotation = [];          // p2iRotation[i] = derajat rotasi (kelipatan 90, terus bertambah)
+    let p2iWorking = false;
+    const p2iSettings = { format: 'png', quality: 0.9, scale: 2.0 };
+
+    const P2I_FORMAT = {
+        png:  { ext: 'png',  mime: 'image/png',  hint: 'PNG: tajam &amp; transparan, ukuran lebih besar.' },
+        jpeg: { ext: 'jpg',  mime: 'image/jpeg', hint: 'JPG: ukuran kecil, latar putih (tanpa transparan).' },
+        webp: { ext: 'webp', mime: 'image/webp', hint: 'WebP: kualitas bagus &amp; ukuran paling kecil.' }
+    };
+
+    // --- Drag & drop ---
+    function p2iDragOver(e) { e.preventDefault(); document.getElementById('p2i-drop').classList.add('p2i-dragover'); }
+    function p2iDragLeave(e) { e.preventDefault(); document.getElementById('p2i-drop').classList.remove('p2i-dragover'); }
+    function p2iDrop(e) {
+        e.preventDefault();
+        document.getElementById('p2i-drop').classList.remove('p2i-dragover');
+        if (e.dataTransfer.files.length > 0) handleP2iFile(e.dataTransfer.files[0]);
+    }
+
+    // --- Loading indicator ---
+    function showP2iLoading(show, text) {
+        const box = document.getElementById('p2i-loading');
+        if (text) document.getElementById('p2i-loading-text').innerText = text;
+        box.style.display = show ? 'flex' : 'none';
+    }
+
+    // --- Muat file PDF ---
+    async function handleP2iFile(file) {
+        if (!file || file.type !== 'application/pdf') {
+            showP2iToast('Mohon unggah file PDF yang valid!');
+            return;
+        }
+        resetP2iState();
+        p2iFile = file;
+        document.getElementById('p2i-drop').style.display = 'none';
+        showP2iLoading(true, 'Membaca file PDF...');
+
+        try {
+            const buffer = await file.arrayBuffer();
+            p2iDoc = await pdfjsLib.getDocument({ data: buffer }).promise;
+            p2iNumPages = p2iDoc.numPages;
+            p2iSelected = new Array(p2iNumPages).fill(true);
+            p2iRotation = new Array(p2iNumPages).fill(0);
+
+            showP2iLoading(true, `Membuat pratinjau ${p2iNumPages} halaman...`);
+            await buildP2iThumbnails();
+
+            showP2iLoading(false);
+            document.getElementById('p2i-work').style.display = 'block';
+            showP2iToast('PDF berhasil dimuat!');
+        } catch (err) {
+            console.error('PDF Loading Error:', err);
+            showP2iLoading(false);
+            showP2iToast('Gagal memuat PDF. File mungkin rusak.');
+            resetP2iTool();
+        }
+    }
+
+    // --- Bangun grid thumbnail semua halaman ---
+    async function buildP2iThumbnails() {
+        const grid = document.getElementById('p2i-grid');
+        grid.innerHTML = '';
+
+        for (let i = 1; i <= p2iNumPages; i++) {
+            const card = document.createElement('div');
+            card.dataset.page = i;
+            card.style.cssText = 'background: #f0fdf4; border: 2px solid #059669; border-radius: 10px; box-shadow: 0 0 0 2px #6ee7b7, 0 2px 5px rgba(0,0,0,0.1); box-sizing: border-box; cursor: pointer; padding: 10px; position: relative;';
+
+            const check = document.createElement('input');
+            check.type = 'checkbox';
+            check.checked = true;
+            check.title = 'Pilih halaman ' + i;
+            check.style.cssText = 'accent-color: #059669; background: #fff; border-radius: 4px; box-shadow: 0 0 0 3px #fff, 0 1px 3px rgba(0,0,0,0.3); cursor: pointer; height: 22px; left: 14px; position: absolute; top: 14px; width: 22px; z-index: 3;';
+
+            // Wadah canvas: menjaga ukuran tetap walau isinya berputar
+            const wrap = document.createElement('div');
+            wrap.style.cssText = 'align-items: center; background: #fff; border: 1px solid #d1fae5; border-radius: 4px; display: flex; justify-content: center; overflow: hidden;';
+            const canvas = document.createElement('canvas');
+            canvas.className = 'p2i-canvas';
+            canvas.style.cssText = 'display: block; height: auto; width: 100%;';
+            wrap.appendChild(canvas);
+
+            const foot = document.createElement('div');
+            foot.style.cssText = 'align-items: center; display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; margin-top: 8px;';
+            const label = document.createElement('span');
+            label.textContent = 'Hal. ' + i;
+            label.style.cssText = 'color: #065f46; font-size: 13px; font-weight: 700;';
+
+            const actions = document.createElement('div');
+            actions.style.cssText = 'display: flex; gap: 6px; margin-left: auto;';
+
+            // Tombol Putar (rotasi 90° searah jarum jam)
+            const rotBtn = document.createElement('button');
+            rotBtn.type = 'button';
+            rotBtn.className = 'p2i-rot-btn';
+            rotBtn.title = 'Putar halaman ' + i;
+            rotBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
+            rotBtn.style.cssText = 'align-items: center; background: #fff; border: 1px solid #6ee7b7; border-radius: 7px; color: #047857; cursor: pointer; display: inline-flex; justify-content: center; padding: 6px 9px; transition: background 0.2s, transform 0.12s;';
+
+            const dlBtn = document.createElement('button');
+            dlBtn.type = 'button';
+            dlBtn.className = 'p2i-thumb-dl';
+            dlBtn.title = 'Unduh halaman ' + i;
+            dlBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Unduh</span>';
+            dlBtn.style.cssText = 'align-items: center; background: #059669; border: none; border-radius: 7px; color: #fff; cursor: pointer; display: inline-flex; font-family: inherit; font-size: 12px; font-weight: 600; gap: 5px; justify-content: center; min-width: 78px; padding: 6px 12px; transition: background 0.2s, transform 0.12s;';
+
+            actions.appendChild(rotBtn);
+            actions.appendChild(dlBtn);
+            foot.appendChild(label);
+            foot.appendChild(actions);
+
+            card.appendChild(check);
+            card.appendChild(wrap);
+            card.appendChild(foot);
+            grid.appendChild(card);
+
+            await renderP2iCanvas(i, 0.45, canvas);
+
+            const toggle = (val) => {
+                p2iSelected[i - 1] = val;
+                check.checked = val;
+                p2iStyleCard(card, val);
+                updateP2iSelCount();
+            };
+            check.addEventListener('click', (e) => { e.stopPropagation(); toggle(check.checked); });
+            card.addEventListener('click', (e) => {
+                if (e.target.closest('.p2i-thumb-dl') || e.target.closest('.p2i-rot-btn')) return;
+                toggle(!p2iSelected[i - 1]);
+            });
+            rotBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                p2iRotation[i - 1] = (p2iRotation[i - 1] || 0) + 90;   // terus naik agar selalu berputar searah
+                p2iApplyRotation(canvas, p2iRotation[i - 1], true);
+            });
+            dlBtn.addEventListener('click', (e) => { e.stopPropagation(); downloadP2iSingle(i, dlBtn); });
+        }
+        updateP2iSelCount();
+    }
+
+    // Atur tampilan kartu terpilih / tidak
+    function p2iStyleCard(card, selected) {
+        if (selected) {
+            card.style.borderColor = '#059669';
+            card.style.boxShadow = '0 0 0 2px #6ee7b7, 0 2px 5px rgba(0,0,0,0.1)';
+        } else {
+            card.style.borderColor = '#a7f3d0';
+            card.style.boxShadow = '0 2px 5px rgba(0,0,0,0.08)';
+        }
+    }
+
+    // Render satu halaman ke canvas tertentu
+    async function renderP2iCanvas(pageNumber, scale, canvas) {
+        const page = await p2iDoc.getPage(pageNumber);
+        const viewport = page.getViewport({ scale });
+        const ctx = canvas.getContext('2d');
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        await page.render({ canvasContext: ctx, viewport }).promise;
+    }
+
+    // Putar thumbnail secara halus (CSS), tanpa render ulang.
+    // Untuk 90/270 derajat, skala disesuaikan agar isi tetap muat di kotak.
+    function p2iApplyRotation(canvas, deg, animate) {
+        canvas.style.transition = animate
+            ? 'transform 0.45s cubic-bezier(0.34, 1.2, 0.4, 1)'
+            : 'none';
+        const ratio = canvas.width / canvas.height || 1;
+        const scale = (Math.abs(deg) % 180 === 90) ? Math.min(ratio, 1 / ratio) : 1;
+        canvas.style.transform = `rotate(${deg}deg) scale(${scale})`;
+    }
+
+    // Render halaman -> dataURL sesuai pengaturan format/kualitas/skala
+    async function p2iPageToDataURL(pageNumber) {
+        const page = await p2iDoc.getPage(pageNumber);
+        // Gabungkan rotasi asli halaman dengan rotasi pilihan user
+        const userRot = (p2iRotation[pageNumber - 1] || 0) % 360;
+        const rotation = ((page.rotate || 0) + userRot) % 360;
+        const viewport = page.getViewport({ scale: p2iSettings.scale, rotation });
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+
+        // JPG/WebP tidak mendukung transparan -> beri latar putih
+        if (p2iSettings.format !== 'png') {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        await page.render({ canvasContext: ctx, viewport }).promise;
+
+        const info = P2I_FORMAT[p2iSettings.format];
+        return p2iSettings.format === 'png'
+            ? canvas.toDataURL(info.mime)
+            : canvas.toDataURL(info.mime, p2iSettings.quality);
+    }
+
+    function p2iBaseName() {
+        return (p2iFile && p2iFile.name ? p2iFile.name : 'dokumen').replace(/\.pdf$/i, '');
+    }
+
+    // --- Unduh satu halaman ---
+    async function downloadP2iSingle(pageNumber, btn) {
+        if (p2iWorking) return;
+        p2iWorking = true;
+        // Tampilkan loading di tombolnya (penting di mobile yang agak delay)
+        const originalHTML = btn ? btn.innerHTML : null;
+        if (btn) {
+            btn.disabled = true;
+            btn.style.cursor = 'wait';
+            btn.innerHTML = '<span class="p2i-thumb-spin"></span><span>Proses</span>';
+        }
+        try {
+            const dataUrl = await p2iPageToDataURL(pageNumber);
+            saveAs(dataUrl, `${p2iBaseName()}_halaman_${pageNumber}.${P2I_FORMAT[p2iSettings.format].ext}`);
+            showP2iToast('Halaman ' + pageNumber + ' diunduh!');
+        } catch (err) {
+            console.error(err);
+            showP2iToast('Gagal mengkonversi halaman ' + pageNumber + '.');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.style.cursor = 'pointer';
+                btn.innerHTML = originalHTML;
+            }
+            p2iWorking = false;
+        }
+    }
+
+    // --- Unduh semua halaman terpilih ---
+    async function downloadP2iSelected() {
+        if (p2iWorking) return;
+        const pages = [];
+        for (let i = 0; i < p2iNumPages; i++) if (p2iSelected[i]) pages.push(i + 1);
+        if (pages.length === 0) { showP2iToast('Pilih minimal satu halaman dulu.'); return; }
+
+        p2iWorking = true;
+        const btn = document.getElementById('p2i-download');
+        btn.disabled = true;
+        btn.style.background = '#9ca3af';
+        const ext = P2I_FORMAT[p2iSettings.format].ext;
+
+        try {
+            if (pages.length === 1) {
+                showP2iProgress(0, 'Mengkonversi 1 halaman...');
+                const dataUrl = await p2iPageToDataURL(pages[0]);
+                showP2iProgress(100, 'Selesai!');
+                saveAs(dataUrl, `${p2iBaseName()}_halaman_${pages[0]}.${ext}`);
+                showP2iToast('Gambar berhasil diunduh!');
+            } else {
+                const zip = new JSZip();
+                for (let idx = 0; idx < pages.length; idx++) {
+                    const p = pages[idx];
+                    showP2iProgress(Math.round((idx / pages.length) * 100), `Mengkonversi halaman ${p} (${idx + 1}/${pages.length})...`);
+                    const dataUrl = await p2iPageToDataURL(p);
+                    const base64 = dataUrl.substring(dataUrl.indexOf(',') + 1);
+                    zip.file(`${p2iBaseName()}_halaman_${p}.${ext}`, base64, { base64: true });
+                }
+                showP2iProgress(100, 'Menyelesaikan file ZIP...');
+                const content = await zip.generateAsync({ type: 'blob' });
+                saveAs(content, `${p2iBaseName()}_${pages.length}_halaman.zip`);
+                showP2iToast('File ZIP berhasil diunduh!');
+            }
+        } catch (err) {
+            console.error('Conversion Error:', err);
+            showP2iToast('Terjadi kesalahan saat konversi.');
+        } finally {
+            hideP2iProgress();
+            p2iWorking = false;
+            btn.disabled = false;
+            btn.style.background = '#059669';
+        }
+    }
+
+    // --- Pengaturan ---
+    function setP2iFormat(fmt, btn) {
+        p2iSettings.format = fmt;
+        document.querySelectorAll('#p2i-app .p2i-fmt-btn').forEach(b => {
+            const active = b === btn;
+            b.classList.toggle('p2i-fmt-active', active);
+            b.style.background = active ? '#059669' : '#fff';
+            b.style.color = active ? '#fff' : '#047857';
+            b.style.borderColor = active ? '#059669' : '#a7f3d0';
+        });
+        document.getElementById('p2i-fmt-hint').innerHTML = P2I_FORMAT[fmt].hint;
+
+        const lossy = fmt !== 'png';
+        const q = document.getElementById('p2i-quality');
+        q.disabled = !lossy;
+        q.style.opacity = lossy ? '1' : '0.4';
+        document.getElementById('p2i-quality-hint').textContent = lossy
+            ? 'Makin tinggi makin jernih & besar.'
+            : 'Tidak berlaku untuk PNG (selalu kualitas penuh).';
+    }
+    function updateP2iQuality() {
+        const v = document.getElementById('p2i-quality').value;
+        p2iSettings.quality = parseInt(v, 10) / 100;
+        document.getElementById('p2i-quality-val').textContent = v + '%';
+    }
+    function updateP2iScale() {
+        const v = parseFloat(document.getElementById('p2i-scale').value);
+        p2iSettings.scale = v;
+        document.getElementById('p2i-scale-val').textContent = v.toFixed(1) + 'x';
+    }
+
+    // --- Pilih halaman ---
+    function setP2iAllSelected(val) {
+        for (let i = 0; i < p2iNumPages; i++) p2iSelected[i] = val;
+        document.querySelectorAll('#p2i-grid > div').forEach(card => {
+            p2iStyleCard(card, val);
+            const cb = card.querySelector('input[type="checkbox"]');
+            if (cb) cb.checked = val;
+        });
+        updateP2iSelCount();
+    }
+    function updateP2iSelCount() {
+        const n = p2iSelected.filter(Boolean).length;
+        document.getElementById('p2i-sel-count').textContent = `${n} / ${p2iNumPages} halaman dipilih`;
+        const btn = document.getElementById('p2i-download');
+        btn.disabled = (n === 0);
+        btn.style.background = (n === 0) ? '#9ca3af' : '#059669';
+        btn.innerText = n > 1 ? `Unduh ${n} Halaman (ZIP)` : 'Unduh Terpilih';
+    }
+
+    // --- Progress bar ---
+    function showP2iProgress(pct, text) {
+        document.getElementById('p2i-progress').style.display = 'block';
+        document.getElementById('p2i-progress-bar').style.width = Math.max(0, Math.min(100, pct)) + '%';
+        document.getElementById('p2i-progress-text').textContent = text || '';
+    }
+    function hideP2iProgress() {
+        setTimeout(() => {
+            document.getElementById('p2i-progress').style.display = 'none';
+            document.getElementById('p2i-progress-bar').style.width = '0%';
+        }, 600);
+    }
+
+    // --- Reset ---
+    function resetP2iState() {
+        p2iFile = null;
+        p2iDoc = null;
+        p2iNumPages = 0;
+        p2iSelected = [];
+        p2iRotation = [];
+        p2iWorking = false;
+    }
+    function resetP2iTool() {
+        resetP2iState();
+        document.getElementById('p2i-grid').innerHTML = '';
+        document.getElementById('p2i-work').style.display = 'none';
+        document.getElementById('p2i-progress').style.display = 'none';
+        document.getElementById('p2i-progress-bar').style.width = '0%';
+        document.getElementById('p2i-drop').style.display = 'flex';
+        document.getElementById('p2i-input').value = '';
+        showP2iLoading(false);
+    }
+
+    // --- Toast ---
+    function showP2iToast(text) {
+        const toast = document.getElementById('p2i-toast');
+        toast.innerText = text;
+        toast.style.visibility = 'visible';
+        toast.style.opacity = '1';
+        clearTimeout(toast.dataset.timer);
+        toast.dataset.timer = setTimeout(() => {
+            toast.style.opacity = '0';
+            setTimeout(() => { toast.style.visibility = 'hidden'; }, 300);
+        }, 3000);
+    }
+</script>
+
+
+</body>
+</html>
